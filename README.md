@@ -174,7 +174,12 @@ What it does not protect against:
 - Offline passphrase guessing by anyone with a copy of the repo. Use a long random passphrase used nowhere else.
 - Software running as your user. It can read the keychain and the child process environment.
 - The git host seeing project names, environment names, key names in commit messages, and commit times.
-- A leaked passphrase. Old `key.age` files stay in git history, so `envs passwd` alone doesn't revoke it. Rotate the real secrets at each provider, then run `envs passwd` and `envs rotate`.
+- Anyone with write access to the store who replaces a file with an older version or deletes files in a new commit. The git history and your other clones keep the earlier versions.
+- A folder without its own `.git`, such as an extracted download, inside a trusted project folder. It uses the link file of that project with no prompt. Extract downloads outside your project folders.
+- On Windows, a `.cmd` or `.bat` program runs through `cmd.exe`, which expands `%NAME%` in its arguments with the stored values. Don't pass untrusted text as arguments to such a program under `envs run`.
+- Code that you run, such as a project script or a package install script, calling `envs run --project <name>` for any project in your store. `--project` skips the folder confirmation. Read the scripts of a project before you run them.
+- Anyone with an old store key and write access to the store, after `envs rotate`. They can restore the old `key.age` or force-push a history without the rotation. A device that has not synced since the rotation cannot detect this, because it has only the old key.
+- A leaked passphrase. Old `key.age` files stay in git history, so `envs passwd` alone doesn't revoke it. Rotate the real secrets at each provider, then run `envs passwd` and `envs rotate`. Then run `envs logout` and `envs login <repo-url>` on every other device. The new login needs the new passphrase, so it fails when the old `key.age` was restored.
 
 `envs` is for development secrets. For production, use the secret manager of your CI or host, such as GitHub Actions secrets.
 

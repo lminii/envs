@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -381,5 +382,75 @@ func TestRestoreAndLog(t *testing.T) {
 	}
 	if lines, err := s.Log(ctx, "missing"); err != nil || len(lines) != 0 {
 		t.Errorf("Log of a missing path = %q, %v", lines, err)
+	}
+}
+
+func projectRepo(t *testing.T) (dir, marker string) {
+	t.Helper()
+	dir = t.TempDir()
+	if out, err := exec.Command("git", "init", "--quiet", "--", dir).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte(".env*\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	add := exec.Command("git", "add", "--", "a", ".gitignore")
+	add.Dir = dir
+	if out, err := add.CombinedOutput(); err != nil {
+		t.Fatalf("git add: %v\n%s", err, out)
+	}
+
+	hooks := t.TempDir()
+	marker = filepath.Join(hooks, "ran")
+	script := filepath.Join(hooks, "fsmonitor.sh")
+	content := "#!/bin/sh\n: > '" + filepath.ToSlash(marker) + "'\n"
+	if err := os.WriteFile(script, []byte(content), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	config := exec.Command("git", "config", "core.fsmonitor", filepath.ToSlash(script))
+	config.Dir = dir
+	if out, err := config.CombinedOutput(); err != nil {
+		t.Fatalf("git config: %v\n%s", err, out)
+	}
+	return dir, marker
+}
+
+func TestProjectGitSkipsFsmonitor(t *testing.T) {
+	dir, marker := projectRepo(t)
+
+	if _, err := runGit(ctx, dir, nil, "ls-files", "--error-unmatch", "--", "a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal("the fsmonitor hook did not run without the option, so this test proves nothing")
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name string
+		got  func() string
+		want string
+	}{
+		{"InWorkTree", func() string { return fmt.Sprint(InWorkTree(ctx, dir)) }, "true"},
+		{"IsTracked", func() string { return fmt.Sprint(IsTracked(ctx, dir, "a")) }, "true"},
+		{"IgnoreRule", func() string { return IgnoreRule(ctx, dir, ".envs.json") }, ".gitignore:1:.env*"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := os.Remove(marker); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			if got := tt.got(); got != tt.want {
+				t.Errorf("%s = %q, want %q", tt.name, got, tt.want)
+			}
+			if _, err := os.Stat(marker); err == nil {
+				t.Errorf("%s ran core.fsmonitor", tt.name)
+			}
+		})
 	}
 }

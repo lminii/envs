@@ -305,11 +305,19 @@ func (s *Store) SecretFiles() ([]string, error) {
 // The functions below run git in a project folder, not in the store. They
 // help the user commit the link file, and a git failure only hides the hint.
 
-// InWorkTree reports whether dir is inside a git work tree.
-func InWorkTree(ctx context.Context, dir string) bool {
+// projectGit runs git in a project folder. The git config of that folder
+// comes with the project, so a config key that names a command must not
+// run. core.fsmonitor runs on every index read. The empty value turns it
+// off on every git version: before git 2.36, "false" is a hook path.
+func projectGit(ctx context.Context, dir string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, localTimeout)
 	defer cancel()
-	out, err := runGit(ctx, dir, nil, "rev-parse", "--is-inside-work-tree")
+	return runGit(ctx, dir, nil, append([]string{"-c", "core.fsmonitor="}, args...)...)
+}
+
+// InWorkTree reports whether dir is inside a git work tree.
+func InWorkTree(ctx context.Context, dir string) bool {
+	out, err := projectGit(ctx, dir, "rev-parse", "--is-inside-work-tree")
 	return err == nil && out == "true"
 }
 
@@ -317,9 +325,7 @@ func InWorkTree(ctx context.Context, dir string) bool {
 // "<file>:<line>:<pattern>". It returns "" when git does not ignore name,
 // when name is tracked, or when dir is not in a git work tree.
 func IgnoreRule(ctx context.Context, dir, name string) string {
-	ctx, cancel := context.WithTimeout(ctx, localTimeout)
-	defer cancel()
-	out, err := runGit(ctx, dir, nil, "check-ignore", "--verbose", "--", name)
+	out, err := projectGit(ctx, dir, "check-ignore", "--verbose", "--", name)
 	if err != nil {
 		return ""
 	}
@@ -339,9 +345,7 @@ var ignoreRule = regexp.MustCompile(`^.*?:\d+:(.*)$`)
 
 // IsTracked reports whether name in dir is in the git index.
 func IsTracked(ctx context.Context, dir, name string) bool {
-	ctx, cancel := context.WithTimeout(ctx, localTimeout)
-	defer cancel()
-	_, err := runGit(ctx, dir, nil, "ls-files", "--error-unmatch", "--", name)
+	_, err := projectGit(ctx, dir, "ls-files", "--error-unmatch", "--", name)
 	return err == nil
 }
 

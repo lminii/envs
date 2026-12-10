@@ -51,8 +51,8 @@ func (a *App) passwd(ctx context.Context, args []string) error {
 		if err != nil {
 			return nil, err
 		}
-		if err := os.WriteFile(se.store.KeyPath(), data, 0o644); err != nil {
-			return nil, err
+		if err := crypt.WriteFile(se.store.KeyPath(), data); err != nil {
+			return nil, se.keyFileError(err)
 		}
 		keyHash = crypt.Hash(data)
 		return []string{store.KeyFileName}, nil
@@ -133,13 +133,13 @@ func (a *App) rotate(ctx context.Context, args []string) error {
 
 		paths := []string{store.KeyFileName}
 		for i, rel := range files {
-			if err := os.WriteFile(filepath.Join(se.store.Root, rel), encrypted[i], 0o644); err != nil {
+			if err := crypt.WriteFile(filepath.Join(se.store.Root, rel), encrypted[i]); err != nil {
 				return nil, err
 			}
 			paths = append(paths, rel)
 		}
-		if err := os.WriteFile(se.store.KeyPath(), keyFile, 0o644); err != nil {
-			return nil, err
+		if err := crypt.WriteFile(se.store.KeyPath(), keyFile); err != nil {
+			return nil, se.keyFileError(err)
 		}
 		keyHash, count = crypt.Hash(keyFile), len(files)
 		return paths, nil

@@ -109,7 +109,7 @@ func (se *session) keyFileError(err error) error {
 		return fmt.Errorf("the store has no key.age. The store was changed outside envs. Restore key.age from the git history in %s", se.store.Root)
 	case errors.Is(err, crypt.ErrWrongKey):
 		return errors.New("the passphrase is wrong. Run the command again")
-	case errors.Is(err, crypt.ErrTooLarge), errors.Is(err, crypt.ErrDamaged):
+	case errors.Is(err, crypt.ErrTooLarge), errors.Is(err, crypt.ErrDamaged), errors.Is(err, crypt.ErrNotRegular):
 		return fmt.Errorf("cannot use key.age: %v. The store was changed outside envs. Restore key.age from the git history in %s", err, se.store.Root)
 	}
 	return err
@@ -164,7 +164,7 @@ func (se *session) secretFileError(t target, err error) error {
 	switch {
 	case errors.Is(err, crypt.ErrWrongKey):
 		return fmt.Errorf("the store key cannot decrypt %s.age. %s", t, restore)
-	case errors.Is(err, crypt.ErrTooLarge), errors.Is(err, crypt.ErrDamaged):
+	case errors.Is(err, crypt.ErrTooLarge), errors.Is(err, crypt.ErrDamaged), errors.Is(err, crypt.ErrNotRegular):
 		return fmt.Errorf("cannot use %s.age: %v. %s", t, err, restore)
 	}
 	return fmt.Errorf("cannot use %s.age: %v", t, err)
@@ -201,8 +201,8 @@ func (se *session) write(ctx context.Context, t target, message string, change f
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return nil, err
 		}
-		if err := os.WriteFile(path, data, 0o644); err != nil {
-			return nil, err
+		if err := crypt.WriteFile(path, data); err != nil {
+			return nil, se.secretFileError(t, err)
 		}
 		return []string{rel}, nil
 	})

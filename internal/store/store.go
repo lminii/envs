@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"os/exec"
@@ -262,7 +263,26 @@ func (s *Store) SecretPath(project, environment string) (string, error) {
 	if err != nil || !filepath.IsLocal(rel) {
 		return "", fmt.Errorf("the path of %s/%s is outside the store", project, environment)
 	}
+	if err := s.checkFolder(project); err != nil {
+		return "", err
+	}
 	return path, nil
+}
+
+// checkFolder refuses a project entry that is not a real folder. A
+// symbolic link there moves reads and writes outside the store, and the
+// path check in SecretPath does not see it.
+func (s *Store) checkFolder(name string) error {
+	info, err := os.Lstat(filepath.Join(s.Root, name))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	case !info.IsDir():
+		return fmt.Errorf("the store entry %q is not a folder. The store was changed outside envs. Restore it from the git history in %s", name, s.Root)
+	}
+	return nil
 }
 
 func (s *Store) KeyPath() string {
@@ -296,6 +316,9 @@ func (s *Store) SecretFiles() ([]string, error) {
 		}
 		if strings.HasPrefix(rel, ".git"+string(filepath.Separator)) {
 			continue
+		}
+		if err := s.checkFolder(filepath.Dir(rel)); err != nil {
+			return nil, err
 		}
 		files = append(files, rel)
 	}

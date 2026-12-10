@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"strings"
 
@@ -45,6 +46,8 @@ var (
 	ErrDamaged = errors.New("damaged file")
 	// ErrTooLarge means the file is above MaxFileSize.
 	ErrTooLarge = errors.New("file is larger than 1 MiB")
+	// ErrNotRegular means the path is a symbolic link, a folder, or a device.
+	ErrNotRegular = errors.New("not a regular file")
 )
 
 // SecretFile is the plaintext of one <project>/<environment>.age file.
@@ -87,13 +90,28 @@ func Hash(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// ReadFile reads an .age file and refuses one above MaxFileSize.
+// ReadFile reads an .age file and refuses one above MaxFileSize. It refuses a path that is not a regular file, so a symbolic link in the store cannot point the read outside it.
 func ReadFile(path string) ([]byte, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, ErrNotRegular
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	// The path can change between Lstat and Open.
+	if !os.SameFile(info, opened) {
+		return nil, ErrNotRegular
+	}
 	data, err := io.ReadAll(io.LimitReader(f, MaxFileSize+1))
 	if err != nil {
 		return nil, err
@@ -102,6 +120,20 @@ func ReadFile(path string) ([]byte, error) {
 		return nil, ErrTooLarge
 	}
 	return data, nil
+}
+
+// WriteFile writes an .age file. It refuses to replace anything but a
+// regular file, so a symbolic link in the store cannot move the write
+// outside it.
+func WriteFile(path string, data []byte) error {
+	info, err := os.Lstat(path)
+	switch {
+	case err == nil && !info.Mode().IsRegular():
+		return ErrNotRegular
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return err
+	}
+	return os.WriteFile(path, data, 0o644)
 }
 
 func EncryptSecretFile(storeKey string, file *SecretFile) ([]byte, error) {

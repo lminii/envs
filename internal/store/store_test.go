@@ -339,6 +339,63 @@ func TestSecretPath(t *testing.T) {
 	}
 }
 
+func TestSecretPathRefusesNonFolder(t *testing.T) {
+	const notFolder = `the store entry "myapp" is not a folder. The store was changed outside envs`
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, project string)
+		want  string
+	}{
+		{"no project folder", func(t *testing.T, project string) {}, ""},
+		{"real folder", func(t *testing.T, project string) {
+			if err := os.Mkdir(project, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}, ""},
+		{"regular file", func(t *testing.T, project string) {
+			if err := os.WriteFile(project, []byte("x"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, notFolder},
+		{"symbolic link to a folder", func(t *testing.T, project string) {
+			if err := os.Symlink(t.TempDir(), project); err != nil {
+				t.Skipf("cannot create a symbolic link: %v", err)
+			}
+		}, notFolder},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s := &Store{Root: t.TempDir()}
+			c.setup(t, filepath.Join(s.Root, "myapp"))
+			_, err := s.SecretPath("myapp", "dev")
+			if c.want == "" {
+				if err != nil {
+					t.Fatalf("error = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("error = %v, want %q", err, c.want)
+			}
+		})
+	}
+}
+
+func TestSecretFilesRefusesNonFolder(t *testing.T) {
+	s := &Store{Root: t.TempDir()}
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "x.age"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(s.Root, "evil")); err != nil {
+		t.Skipf("cannot create a symbolic link: %v", err)
+	}
+	const want = `the store entry "evil" is not a folder`
+	if _, err := s.SecretFiles(); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("error = %v, want %q", err, want)
+	}
+}
+
 func TestOpen(t *testing.T) {
 	if _, err := Open(t.TempDir()); !errors.Is(err, ErrNoStore) {
 		t.Fatalf("error = %v, want ErrNoStore", err)

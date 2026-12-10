@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -19,6 +20,8 @@ const (
 	FileName        = ".envs.json"
 	trustedFileName = "trusted.json"
 	trustedVersion  = 1
+	// maxFileSize is far above the largest valid link file (a 255-byte name).
+	maxFileSize = 4096
 )
 
 var ErrNotFound = errors.New("no link file found")
@@ -38,7 +41,7 @@ func Find(dir string) (folder, project string, err error) {
 	}
 	for {
 		path := filepath.Join(dir, FileName)
-		data, err := os.ReadFile(path)
+		data, err := readLinkFile(path)
 		if err == nil {
 			project, err := parse(data)
 			if err != nil {
@@ -60,6 +63,49 @@ func Find(dir string) (folder, project string, err error) {
 	}
 }
 
+// readLinkFile reads the link file at path. A symbolic link to a regular
+// file is allowed. A cloned project controls this path, so readLinkFile
+// refuses anything else and a file above maxFileSize.
+func readLinkFile(path string) ([]byte, error) {
+	// Lstat tells "no link file here" apart from a dangling link, so the
+	// search does not go on to a parent folder past a broken link file.
+	if _, err := os.Lstat(path); err != nil {
+		return nil, err
+	}
+	notRegular := fmt.Errorf("%s is not a regular file or a link to one. Delete it and run \"envs init\" in that folder", path)
+	info, err := os.Stat(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, notRegular
+	case err != nil:
+		return nil, err
+	// Checked before Open, because opening a FIFO blocks.
+	case !info.Mode().IsRegular():
+		return nil, notRegular
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	// The path can change between Stat and Open.
+	if !opened.Mode().IsRegular() {
+		return nil, notRegular
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxFileSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxFileSize {
+		return nil, fmt.Errorf("%s is larger than %d bytes. Run \"envs init\" in that folder to write it again", path, maxFileSize)
+	}
+	return data, nil
+}
+
 func parse(data []byte) (string, error) {
 	var file linkFile
 	dec := json.NewDecoder(bytes.NewReader(data))
@@ -73,13 +119,23 @@ func parse(data []byte) (string, error) {
 	return file.Project, nil
 }
 
-// Write creates the link file in dir.
+// Write creates the link file in dir. It does not write through a symbolic link and does not replace a path that is not a regular file.
 func Write(dir, project string) error {
 	data, err := json.Marshal(linkFile{Project: project})
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, FileName), append(data, '\n'), 0o644)
+	path := filepath.Join(dir, FileName)
+	info, err := os.Lstat(path)
+	switch {
+	case err == nil && info.Mode()&fs.ModeSymlink != 0:
+		return fmt.Errorf("%s is a symbolic link, and envs init does not write through it. Delete the link and run \"envs init\" again", path)
+	case err == nil && !info.Mode().IsRegular():
+		return fmt.Errorf("%s is not a regular file. Delete it and run \"envs init\" again", path)
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return err
+	}
+	return os.WriteFile(path, append(data, '\n'), 0o644)
 }
 
 type trustedFile struct {

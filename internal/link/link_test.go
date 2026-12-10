@@ -2,6 +2,7 @@ package link
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -109,6 +110,120 @@ func TestWrite(t *testing.T) {
 	}
 	if string(data) != "{\"project\":\"myapp\"}\n" {
 		t.Fatalf("link file = %q", data)
+	}
+}
+
+func TestFindLinkFileChecks(t *testing.T) {
+	const (
+		content    = `{"project":"myapp"}`
+		notRegular = `.envs.json is not a regular file or a link to one. Delete it and run "envs init" in that folder`
+		tooLarge   = `.envs.json is larger than 4096 bytes. Run "envs init" in that folder to write it again`
+	)
+	symlink := func(t *testing.T, target, path string) {
+		t.Helper()
+		if err := os.Symlink(target, path); err != nil {
+			t.Skipf("cannot create a symbolic link: %v", err)
+		}
+	}
+	padded := func(size int) string {
+		return content + strings.Repeat(" ", size-len(content))
+	}
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, path string)
+		want  string
+	}{
+		{"symbolic link to a link file", func(t *testing.T, path string) {
+			target := filepath.Join(t.TempDir(), "target.json")
+			write(t, target, content)
+			symlink(t, target, path)
+		}, ""},
+		{"folder", func(t *testing.T, path string) { mkdir(t, path) }, notRegular},
+		{"symbolic link to a folder", func(t *testing.T, path string) { symlink(t, t.TempDir(), path) }, notRegular},
+		{"dangling symbolic link", func(t *testing.T, path string) {
+			symlink(t, filepath.Join(t.TempDir(), "missing.json"), path)
+		}, notRegular},
+		{"symbolic link to a device", func(t *testing.T, path string) {
+			if runtime.GOOS == "windows" {
+				t.Skip("Windows has no /dev/zero")
+			}
+			symlink(t, "/dev/zero", path)
+		}, notRegular},
+		{"above the limit", func(t *testing.T, path string) { write(t, path, padded(4097)) }, tooLarge},
+		{"at the limit", func(t *testing.T, path string) { write(t, path, padded(4096)) }, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			c.setup(t, filepath.Join(dir, FileName))
+			folder, project, err := Find(dir)
+			if c.want == "" {
+				if err != nil || folder != dir || project != "myapp" {
+					t.Fatalf("Find = %q, %q, %v, want %q, \"myapp\", nil", folder, project, err, dir)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), c.want) || errors.Is(err, ErrNotFound) {
+				t.Fatalf("error = %v, want %q", err, c.want)
+			}
+		})
+	}
+}
+
+func TestWriteRefusesNonRegular(t *testing.T) {
+	const (
+		other  = `{"project":"other"}`
+		isLink = `.envs.json is a symbolic link, and envs init does not write through it. Delete the link and run "envs init" again`
+	)
+	symlink := func(t *testing.T, target, path string) {
+		t.Helper()
+		if err := os.Symlink(target, path); err != nil {
+			t.Skipf("cannot create a symbolic link: %v", err)
+		}
+	}
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, path, target string)
+		want  string
+		check func(t *testing.T, path, target string)
+	}{
+		{"folder",
+			func(t *testing.T, path, target string) { mkdir(t, path) },
+			`.envs.json is not a regular file. Delete it and run "envs init" again`,
+			func(t *testing.T, path, target string) {}},
+		{"symbolic link to a missing file",
+			func(t *testing.T, path, target string) { symlink(t, target, path) },
+			isLink,
+			func(t *testing.T, path, target string) {
+				if _, err := os.Lstat(target); !errors.Is(err, fs.ErrNotExist) {
+					t.Fatalf("Lstat(target) = %v, want fs.ErrNotExist", err)
+				}
+			}},
+		{"symbolic link to a file",
+			func(t *testing.T, path, target string) {
+				write(t, target, other)
+				symlink(t, target, path)
+			},
+			isLink,
+			func(t *testing.T, path, target string) {
+				if data, err := os.ReadFile(target); err != nil || string(data) != other {
+					t.Fatalf("target = %q, %v, want %q", data, err, other)
+				}
+				if info, err := os.Lstat(path); err != nil || info.Mode()&fs.ModeSymlink == 0 {
+					t.Fatalf("%s is no longer a symbolic link: %v", path, err)
+				}
+			}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path, target := filepath.Join(dir, FileName), filepath.Join(t.TempDir(), "target.json")
+			c.setup(t, path, target)
+			if err := Write(dir, "myapp"); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("error = %v, want %q", err, c.want)
+			}
+			c.check(t, path, target)
+		})
 	}
 }
 

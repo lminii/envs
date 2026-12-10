@@ -3,6 +3,7 @@ package crypt
 import (
 	"bytes"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -222,6 +223,125 @@ func TestReadFile(t *testing.T) {
 			if c.want == nil && len(data) != c.size {
 				t.Fatalf("read %d bytes, want %d", len(data), c.size)
 			}
+		})
+	}
+}
+
+func TestReadFileRefusesNonRegular(t *testing.T) {
+	symlink := func(t *testing.T, target, path string) {
+		t.Helper()
+		if err := os.Symlink(target, path); err != nil {
+			t.Skipf("cannot create a symbolic link: %v", err)
+		}
+	}
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, dir, path string)
+		want  error
+	}{
+		{"missing file", func(t *testing.T, dir, path string) {}, fs.ErrNotExist},
+		{"folder", func(t *testing.T, dir, path string) {
+			if err := os.Mkdir(path, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}, ErrNotRegular},
+		{"symbolic link to a file", func(t *testing.T, dir, path string) {
+			target := filepath.Join(dir, "target.age")
+			if err := os.WriteFile(target, make([]byte, 10), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			symlink(t, target, path)
+		}, ErrNotRegular},
+		{"dangling symbolic link", func(t *testing.T, dir, path string) {
+			symlink(t, filepath.Join(dir, "missing.age"), path)
+		}, ErrNotRegular},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "f.age")
+			c.setup(t, dir, path)
+			if _, err := ReadFile(path); !errors.Is(err, c.want) {
+				t.Fatalf("error = %v, want %v", err, c.want)
+			}
+		})
+	}
+}
+
+func TestWriteFile(t *testing.T) {
+	symlink := func(t *testing.T, target, path string) {
+		t.Helper()
+		if err := os.Symlink(target, path); err != nil {
+			t.Skipf("cannot create a symbolic link: %v", err)
+		}
+	}
+	write := func(t *testing.T, path, content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	holds := func(t *testing.T, path, want string) {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(data) != want {
+			t.Fatalf("%s holds %q, want %q", path, data, want)
+		}
+	}
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, path, target string)
+		want  error
+		check func(t *testing.T, path, target string)
+	}{
+		{"new file",
+			func(t *testing.T, path, target string) {},
+			nil,
+			func(t *testing.T, path, target string) { holds(t, path, "new") }},
+		{"existing file",
+			func(t *testing.T, path, target string) { write(t, path, "old") },
+			nil,
+			func(t *testing.T, path, target string) { holds(t, path, "new") }},
+		{"folder",
+			func(t *testing.T, path, target string) {
+				if err := os.Mkdir(path, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			},
+			ErrNotRegular,
+			func(t *testing.T, path, target string) {
+				if info, err := os.Stat(path); err != nil || !info.IsDir() {
+					t.Fatalf("the folder is gone: %v", err)
+				}
+			}},
+		{"symbolic link to a missing file",
+			func(t *testing.T, path, target string) { symlink(t, target, path) },
+			ErrNotRegular,
+			func(t *testing.T, path, target string) {
+				if _, err := os.Lstat(target); !errors.Is(err, fs.ErrNotExist) {
+					t.Fatalf("Lstat(target) = %v, want fs.ErrNotExist", err)
+				}
+			}},
+		{"symbolic link to a file",
+			func(t *testing.T, path, target string) {
+				write(t, target, "old")
+				symlink(t, target, path)
+			},
+			ErrNotRegular,
+			func(t *testing.T, path, target string) { holds(t, target, "old") }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path, target := filepath.Join(dir, "f.age"), filepath.Join(dir, "target.age")
+			c.setup(t, path, target)
+			if err := WriteFile(path, []byte("new")); !errors.Is(err, c.want) {
+				t.Fatalf("error = %v, want %v", err, c.want)
+			}
+			c.check(t, path, target)
 		})
 	}
 }

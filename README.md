@@ -158,6 +158,7 @@ Each threat below has a test in [`internal/cli/threat_test.go`](internal/cli/thr
 | A name or URL that changes a file path or a git command. | Strict name rules, git started without a shell, `--` before every argument. | `HostileNames` |
 | A value shows up in scrollback, logs, or shell history. | No command prints a value, the prompt is hidden, values are never arguments. | `ValueDisclosure` |
 | A plaintext copy stays on disk. | The tool writes no plaintext file. `envs import` warns about the source file. | `PlaintextOnDisk` |
+| A store or a project holds a symbolic link or a device where envs expects a file. | In the store, envs reads and writes only regular files, and a project must be a real folder. The link file must be a regular file of 4 KiB or less, or a link to one, and `envs init` never writes through a link. | `SymbolicLink` |
 
 What it does not protect against:
 

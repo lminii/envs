@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -815,6 +816,141 @@ func TestThreat_PlaintextOnDisk(t *testing.T) {
 		}
 		if strings.Contains(d.keychain, passphrase) {
 			t.Error("the keychain holds the passphrase")
+		}
+	})
+}
+
+// Threat: a store or a project holds a symbolic link or a device where envs expects a file.
+func TestThreat_SymbolicLink(t *testing.T) {
+	const noGitLinks = "Git for Windows checks out a symbolic link as a plain file"
+	isLink := ` is a symbolic link, and envs init does not write through it. Delete the link and run "envs init" again`
+
+	t.Run("secret file replaced by a folder", func(t *testing.T) {
+		w := newWorld(t)
+		w.a.pipe(w.dir, "value", "set", "API_KEY")
+		raw := rawClone(t, w.remote)
+		if err := os.Remove(filepath.Join(raw.Root, "myapp", "dev.age")); err != nil {
+			t.Fatal(err)
+		}
+		rawWrite(t, raw, "myapp/dev.age/x", []byte("x"))
+		rawPush(t, raw, "outside envs", "myapp/dev.age")
+
+		want := "cannot use myapp/dev.age: not a regular file. " + outsideEnvs
+		childDidNotStart(t, w.a, w.dir, want)
+		w.a.fails(w.dir, "", want, "list")
+		w.a.pipeFails(w.dir, "new-value", want, "set", "OTHER")
+	})
+	t.Run("secret file replaced by a symbolic link", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip(noGitLinks)
+		}
+		w := newWorld(t)
+		w.a.pipe(w.dir, "value", "set", "API_KEY")
+		outside := filepath.Join(t.TempDir(), "outside.age")
+		raw := rawClone(t, w.remote)
+		path := filepath.Join(raw.Root, "myapp", "dev.age")
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, path); err != nil {
+			t.Skipf("cannot create a symbolic link: %v", err)
+		}
+		rawPush(t, raw, "outside envs", "myapp/dev.age")
+
+		want := "cannot use myapp/dev.age: not a regular file. " + outsideEnvs
+		w.a.fails(w.dir, "", want, "list")
+		w.a.pipeFails(w.dir, "new-value", want, "set", "OTHER")
+		if _, err := os.Lstat(outside); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("set wrote through the link: Lstat = %v", err)
+		}
+	})
+	t.Run("project replaced by a symbolic link", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip(noGitLinks)
+		}
+		w := newWorld(t)
+		w.a.pipe(w.dir, "value", "set", "API_KEY")
+		outsideDir := t.TempDir()
+		raw := rawClone(t, w.remote)
+		if err := os.Symlink(outsideDir, filepath.Join(raw.Root, "evil")); err != nil {
+			t.Skipf("cannot create a symbolic link: %v", err)
+		}
+		rawPush(t, raw, "outside envs", "evil")
+
+		want := `the store entry "evil" is not a folder. ` + outsideEnvs
+		w.a.pipeFails(w.dir, "new-value", want, "set", "API_KEY", "--project", "evil")
+		w.a.fails(w.dir, "", want, "list", "--project", "evil")
+		entries, err := os.ReadDir(outsideDir)
+		if err != nil || len(entries) != 0 {
+			t.Errorf("the folder outside the store changed: %v, %v", entries, err)
+		}
+	})
+	t.Run("key.age replaced by a symbolic link", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip(noGitLinks)
+		}
+		w := newWorld(t)
+		w.a.pipe(w.dir, "value", "set", "API_KEY")
+		outsideKey := filepath.Join(t.TempDir(), "key.age")
+		raw := rawClone(t, w.remote)
+		if err := os.WriteFile(outsideKey, readFile(t, raw.KeyPath()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(raw.KeyPath()); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outsideKey, raw.KeyPath()); err != nil {
+			t.Skipf("cannot create a symbolic link: %v", err)
+		}
+		rawPush(t, raw, "outside envs", "key.age")
+
+		w.a.fails(w.dir, "", "cannot use key.age: not a regular file. "+outsideEnvs, "list")
+	})
+	t.Run("dangling link file", func(t *testing.T) {
+		w := newWorld(t)
+		w.a.pipe(w.dir, "value", "set", "API_KEY")
+		dir := projectDir(t, "linked")
+		outside := filepath.Join(t.TempDir(), "outside.json")
+		path := filepath.Join(dir, link.FileName)
+		if err := os.Symlink(outside, path); err != nil {
+			t.Skipf("cannot create a symbolic link: %v", err)
+		}
+
+		w.a.fails(dir, "", path+` is not a regular file or a link to one. Delete it and run "envs init" in that folder`, "list")
+		w.a.fails(dir, "", path+isLink, "init")
+		if _, err := os.Lstat(outside); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("init wrote through the link: Lstat = %v", err)
+		}
+	})
+	t.Run("link file links to a link file", func(t *testing.T) {
+		w := newWorld(t)
+		w.a.pipe(w.dir, "value", "set", "API_KEY")
+		dir := projectDir(t, "shared")
+		const content = "{\"project\":\"myapp\"}\n"
+		outside := filepath.Join(t.TempDir(), "outside.json")
+		if err := os.WriteFile(outside, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, link.FileName)
+		if err := os.Symlink(outside, path); err != nil {
+			t.Skipf("cannot create a symbolic link: %v", err)
+		}
+		folder, err := link.Canonical(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		w.a.prompts = nil
+		w.a.lines = []string{"yes"}
+		if r := w.a.ok(dir, "", "list"); !strings.Contains(r.stdout, "API_KEY") {
+			t.Errorf("stdout = %q, want API_KEY", r.stdout)
+		}
+		if len(w.a.prompts) != 1 || !strings.Contains(w.a.prompts[0], folder) {
+			t.Errorf("prompt = %q, want the folder %s", w.a.prompts, folder)
+		}
+		w.a.fails(dir, "", path+isLink, "init", "other")
+		if got := string(readFile(t, outside)); got != content {
+			t.Errorf("the link target changed to %q", got)
 		}
 	})
 }

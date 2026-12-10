@@ -61,7 +61,7 @@ func (a *App) passwd(ctx context.Context, args []string) error {
 	}
 	se.key, se.keyHash = key, keyHash
 	se.cache()
-	fmt.Fprintln(a.Stdout, "Changed the passphrase. Other devices continue with no new login.")
+	fmt.Fprintln(a.Stdout, "Changed the passphrase. Other devices ask for the new passphrase one time.")
 	fmt.Fprintln(a.Stdout, "The old key.age stays in the git history. If the old passphrase leaked, change each secret at its provider and run \"envs rotate\".")
 	return nil
 }

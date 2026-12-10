@@ -118,7 +118,7 @@ func TestPasswd(t *testing.T) {
 		if strings.Join(a.prompts, "|") != strings.Join(want, "|") {
 			t.Errorf("prompts = %q", a.prompts)
 		}
-		if !strings.Contains(r.stdout, "Changed the passphrase") || !strings.Contains(r.stdout, "envs rotate") {
+		if !strings.Contains(r.stdout, "Other devices ask for the new passphrase one time") || !strings.Contains(r.stdout, "envs rotate") {
 			t.Errorf("stdout = %q", r.stdout)
 		}
 	})
@@ -152,9 +152,18 @@ func TestPasswd(t *testing.T) {
 			t.Error("the cached hash is not the hash of the new key.age")
 		}
 	})
-	t.Run("another device continues with no prompt", func(t *testing.T) {
-		if r := b.pipe(dirB, "", "list"); r.stdout != "API_KEY\n" {
+	t.Run("another device asks for the new passphrase one time", func(t *testing.T) {
+		b.pipeFails(dirB, "", "key.age changed since this device saved the store key, and stdin is not a terminal", "list")
+		b.prompts = nil
+		b.hidden = []string{nextPassphrase}
+		if r := b.ok(dirB, "", "list"); r.stdout != "API_KEY\n" {
 			t.Errorf("stdout = %q", r.stdout)
+		}
+		if strings.Join(b.prompts, "|") != "Passphrase: " {
+			t.Errorf("prompts = %q, want one passphrase prompt", b.prompts)
+		}
+		if b.storeKey() != storeKey {
+			t.Error("the store key changed")
 		}
 		b.pipe(dirB, "from-b", "set", "SECOND")
 	})

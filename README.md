@@ -119,7 +119,7 @@ There is no command that prints a value.
 
 - The store key is 32 random bytes. Each `<project>/<env>.age` file is encrypted with it.
 - `key.age` is the store key encrypted with your passphrase. Changing the passphrase rewrites only this file.
-- After the first unlock, the store key is cached in the OS keychain. You don't type the passphrase again on that device.
+- After the first unlock, the store key is cached in the OS keychain. You type the passphrase again on that device only after `key.age` changes, for example after `envs passwd` or `envs rotate` on another device.
 - Every read does a fetch (5 s timeout) and a fast-forward-only merge. If that fails, the command uses the local copy and warns.
 - Every write is sync, decrypt, change, encrypt, commit, push. A rejected push discards the local commit and retries, up to 3 times. Unpushed commits are never kept.
 - `envs run` decrypts in memory, adds the values to the parent environment, and starts the command directly with no shell. Signals and the exit code pass through.
@@ -150,6 +150,7 @@ Each threat below has a test in [`internal/cli/threat_test.go`](internal/cli/thr
 | Someone deletes `key.age` so a new device creates a new key. | Login refuses a store that has secret files and no `key.age`. | `DeletedKeyFile` |
 | Someone raises the scrypt work factor in a header, or adds a huge file. | Work factor and 1 MiB size caps, checked before decryption. | `WorkFactorAndSize` |
 | Someone corrupts a file so the tool asks for the passphrase. | The cached `key.age` hash tells a rotation apart from tampering. The tool reports tampering instead of asking. | `CorruptedFile` |
+| Someone with an old store key pushes a file encrypted with it, after `envs rotate` replaced that key. | A cached store key is used only with the `key.age` it came from. When `key.age` changes, the tool asks for the passphrase before it uses a secret file, and it never updates the cache without it. | `StaleKey` |
 | Someone rewrites the store history. | Fast-forward-only sync, with a warning that the history changed. | `RewrittenHistory` |
 | A cloned project has a `.envs.json` that names one of your projects. | Unknown folders need confirmation before any value is injected. | `UntrustedLinkFile` |
 | A repo cloned inside a trusted project inherits its link file. | The link file search stops at the first `.git`. | `NestedRepository` |

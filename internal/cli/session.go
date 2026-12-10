@@ -71,16 +71,18 @@ func (se *session) unlock() error {
 		se.key, se.keyHash = key, hash
 		return nil
 	}
-	return se.unlockWithPassphrase()
+	return se.unlockWithPassphrase("the store key is not in the OS keychain")
 }
 
-func (se *session) unlockWithPassphrase() error {
+// unlockWithPassphrase asks for the passphrase and opens key.age. reason
+// starts the error when stdin is not a terminal.
+func (se *session) unlockWithPassphrase(reason string) error {
 	data, err := crypt.ReadFile(se.store.KeyPath())
 	if err != nil {
 		return se.keyFileError(err)
 	}
 	if !se.app.IsTerminal() {
-		return errors.New("the store key is not in the OS keychain, and stdin is not a terminal. Run an envs command in a terminal to enter the passphrase")
+		return fmt.Errorf("%s, and stdin is not a terminal. Run an envs command in a terminal to enter the passphrase", reason)
 	}
 	passphrase, err := se.app.ReadHidden("Passphrase: ")
 	if err != nil {
@@ -113,10 +115,10 @@ func (se *session) keyFileError(err error) error {
 	return err
 }
 
-// currentKeyHash returns the hash of key.age in the local clone, or "" when
-// the file is not readable.
-func (se *session) currentKeyHash() string {
-	data, err := crypt.ReadFile(se.store.KeyPath())
+// keyFileHash returns the hash of key.age in the clone s, or "" when the file
+// is not readable.
+func keyFileHash(s *store.Store) string {
+	data, err := crypt.ReadFile(s.KeyPath())
 	if err != nil {
 		return ""
 	}
@@ -133,17 +135,17 @@ func (se *session) load(t target) (file *crypt.SecretFile, exists bool, err erro
 	if err != nil {
 		return nil, false, err
 	}
-	current := se.currentKeyHash()
+	// A cached key is valid only with the key.age it came from. Only the
+	// passphrase shows which key a changed key.age holds. A file that an old
+	// key opens proves nothing after "envs rotate".
+	if keyFileHash(se.store) != se.keyHash {
+		if err := se.unlockWithPassphrase("key.age changed since this device saved the store key"); err != nil {
+			return nil, false, err
+		}
+	}
 
 	data, err := crypt.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		// No file proves that the cached key is the current one. A key from
-		// before "envs rotate" must not encrypt a new file.
-		if current != se.keyHash {
-			if err := se.unlockWithPassphrase(); err != nil {
-				return nil, false, err
-			}
-		}
 		return nil, false, nil
 	}
 	if err != nil {
@@ -151,18 +153,8 @@ func (se *session) load(t target) (file *crypt.SecretFile, exists bool, err erro
 	}
 
 	file, err = crypt.DecryptSecretFile(se.key, data, t.project, t.environment)
-	if errors.Is(err, crypt.ErrWrongKey) && current != se.keyHash {
-		if err := se.unlockWithPassphrase(); err != nil {
-			return nil, false, err
-		}
-		file, err = crypt.DecryptSecretFile(se.key, data, t.project, t.environment)
-	}
 	if err != nil {
 		return nil, false, se.secretFileError(t, err)
-	}
-	if current != "" && current != se.keyHash {
-		se.keyHash = current
-		se.cache()
 	}
 	return file, true, nil
 }

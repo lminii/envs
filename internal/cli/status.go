@@ -46,11 +46,17 @@ func (a *App) status(ctx context.Context, args []string) error {
 	} else {
 		a.statusSync(ctx, line, s)
 	}
-	key, _, cached := keycache.Get()
-	if cached {
-		line("Key", "in the OS keychain")
-	} else {
+	key, keyHash, cached := keycache.Get()
+	current := keyFileHash(s)
+	switch {
+	case !cached:
 		line("Key", "not in the OS keychain. The next command asks for the passphrase")
+	case current == "":
+		line("Key", "in the OS keychain, but key.age cannot be read. Run \"envs list\" for details")
+	case current != keyHash:
+		line("Key", "in the OS keychain, but key.age changed. The next command asks for the passphrase")
+	default:
+		line("Key", "in the OS keychain")
 	}
 
 	project := opts.project
@@ -75,7 +81,7 @@ func (a *App) status(ctx context.Context, args []string) error {
 		line("Project", "%s (from %s)", project, filepath.Join(folder, link.FileName))
 		a.statusFolder(ctx, line, folder, project)
 	}
-	if !cached {
+	if !cached || current != keyHash {
 		return nil
 	}
 

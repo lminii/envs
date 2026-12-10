@@ -302,6 +302,124 @@ func TestThreat_CorruptedFile(t *testing.T) {
 	}
 }
 
+// Threat: after "envs rotate", a person with the old store key pushes a file
+// that the old key opens.
+func TestThreat_StaleKey(t *testing.T) {
+	const (
+		newPassphrase = "a new and longer passphrase"
+		noTerminal    = "key.age changed since this device saved the store key, and stdin is not a terminal. Run an envs command in a terminal to enter the passphrase"
+	)
+	w := newWorld(t)
+	a, dir := w.a, w.dir
+	a.pipe(dir, "real-value", "set", "API_KEY")
+	b, dirB := w.second(t)
+	oldKey, stale := b.storeKey(), b.keychain
+
+	// The leak response on the first device.
+	a.hidden = []string{passphrase, newPassphrase, newPassphrase}
+	a.ok(dir, "", "passwd")
+	a.hidden = []string{newPassphrase}
+	a.ok(dir, "", "rotate")
+
+	forged := crypt.NewSecretFile("myapp", "dev")
+	forged.Values["API_KEY"] = "attacker-value"
+	data, err := crypt.EncryptSecretFile(oldKey, forged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawCommit(t, w.remote, "myapp/dev.age", data)
+	head := git(t, w.remote, "rev-parse", "main")
+
+	dotenv := filepath.Join(t.TempDir(), "new.env")
+	if err := os.WriteFile(dotenv, []byte("NEW=new-secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Each case starts with the keychain entry from before the rotation, as
+	// on a device that has not run envs since then.
+	cases := []struct {
+		name  string
+		stdin string
+		args  []string
+	}{
+		{"list", "", []string{"list"}},
+		{"list --offline", "", []string{"list", "--offline"}},
+		{"set in a new environment", "new-secret", []string{"set", "NEW", "--env", "staging"}},
+		{"rm", "", []string{"rm", "API_KEY"}},
+		{"import into a new environment", "", []string{"import", dotenv, "--env", "staging"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name+" without a terminal", func(t *testing.T) {
+			b.keychain = stale
+			b.pipeFails(dirB, c.stdin, noTerminal, c.args...)
+			if b.keychain != stale {
+				t.Error("the keychain entry changed")
+			}
+			if git(t, w.remote, "rev-parse", "main") != head {
+				t.Error("envs pushed a commit")
+			}
+		})
+	}
+	t.Run("run without a terminal", func(t *testing.T) {
+		b.keychain = stale
+		b.terminal = false
+		defer func() { b.terminal = true }()
+		childDidNotStart(t, b, dirB, noTerminal)
+		if b.keychain != stale {
+			t.Error("the keychain entry changed")
+		}
+	})
+	t.Run("status", func(t *testing.T) {
+		b.keychain = stale
+		r := b.pipe(dirB, "", "status")
+		if !strings.Contains(r.stdout, "Key        in the OS keychain, but key.age changed. The next command asks for the passphrase") || strings.Contains(r.stdout, "Values") {
+			t.Errorf("stdout = %q", r.stdout)
+		}
+	})
+	t.Run("run on a terminal", func(t *testing.T) {
+		b.keychain, b.prompts = stale, nil
+		b.hidden = []string{newPassphrase}
+		childDidNotStart(t, b, dirB, "the store key cannot decrypt myapp/dev.age. "+outsideEnvs)
+		if strings.Join(b.prompts, "|") != "Passphrase: " {
+			t.Errorf("prompts = %q, want one passphrase prompt", b.prompts)
+		}
+		if b.storeKey() != a.storeKey() {
+			t.Error("the keychain does not hold the new store key")
+		}
+	})
+	t.Run("set on a terminal", func(t *testing.T) {
+		b.keychain, b.prompts = stale, nil
+		b.hidden = []string{"new-secret", newPassphrase}
+		b.ok(dirB, "", "set", "NEW", "--env", "staging")
+		if strings.Join(b.prompts, "|") != "Value of NEW: |Passphrase: " {
+			t.Errorf("prompts = %q", b.prompts)
+		}
+		data := remoteFile(t, w, "myapp/staging.age")
+		if _, err := crypt.DecryptSecretFile(oldKey, data, "myapp", "staging"); !errors.Is(err, crypt.ErrWrongKey) {
+			t.Errorf("the old key gives %v, want ErrWrongKey", err)
+		}
+		if got := b.values("myapp", "staging")["NEW"]; got != "new-secret" {
+			t.Errorf("NEW = %q with the new key", got)
+		}
+	})
+	t.Run("deleted key.age", func(t *testing.T) {
+		raw := rawClone(t, w.remote)
+		if err := os.Remove(raw.KeyPath()); err != nil {
+			t.Fatal(err)
+		}
+		rawPush(t, raw, "outside envs", store.KeyFileName)
+		b.keychain, b.prompts = stale, nil
+		childDidNotStart(t, b, dirB, "the store has no key.age. "+outsideEnvs)
+		if len(b.prompts) != 0 {
+			t.Errorf("envs asked the user: %q", b.prompts)
+		}
+		r := b.pipe(dirB, "", "status")
+		if !strings.Contains(r.stdout, "Key        in the OS keychain, but key.age cannot be read. Run \"envs list\" for details") || strings.Contains(r.stdout, "Values") {
+			t.Errorf("stdout = %q", r.stdout)
+		}
+	})
+}
+
 // Threat: a person with write access rewrites the store history.
 func TestThreat_RewrittenHistory(t *testing.T) {
 	w := newWorld(t)

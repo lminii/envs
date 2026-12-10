@@ -847,24 +847,36 @@ func TestKeyRotationOnAnotherDevice(t *testing.T) {
 }
 
 func TestPassphraseChangeOnAnotherDevice(t *testing.T) {
+	const newPassphrase = "a new and longer passphrase"
 	w := newWorld(t)
 	w.a.pipe(w.dir, "value", "set", "API_KEY")
-	_, oldHash, _ := strings.Cut(w.a.keychain, ":")
+	storeKey := w.a.storeKey()
 
 	// "envs passwd" on another device encrypts only key.age again.
-	keyFile, err := crypt.EncryptKeyFile("a new and longer passphrase", w.a.storeKey())
+	keyFile, err := crypt.EncryptKeyFile(newPassphrase, storeKey)
 	if err != nil {
 		t.Fatal(err)
 	}
 	rawCommit(t, w.remote, store.KeyFileName, keyFile)
 
-	if r := w.a.pipe(w.dir, "", "list"); r.stdout != "API_KEY\n" {
-		t.Errorf("stdout = %q", r.stdout)
-	}
-	_, newHash, _ := strings.Cut(w.a.keychain, ":")
-	if newHash == oldHash || newHash != crypt.Hash(keyFile) {
-		t.Error("the cached hash was not updated to the new key.age")
-	}
+	t.Run("stdin is not a terminal", func(t *testing.T) {
+		w.a.pipeFails(w.dir, "", "key.age changed since this device saved the store key, and stdin is not a terminal", "list")
+	})
+	t.Run("a read asks for the new passphrase one time", func(t *testing.T) {
+		w.a.prompts = nil
+		w.a.hidden = []string{newPassphrase}
+		if r := w.a.ok(w.dir, "", "list"); r.stdout != "API_KEY\n" {
+			t.Errorf("stdout = %q", r.stdout)
+		}
+		if strings.Join(w.a.prompts, "|") != "Passphrase: " {
+			t.Errorf("prompts = %q, want one passphrase prompt", w.a.prompts)
+		}
+		key, hash, _ := strings.Cut(w.a.keychain, ":")
+		if key != storeKey || hash != crypt.Hash(keyFile) {
+			t.Error("the keychain does not hold the store key and the hash of the new key.age")
+		}
+		w.a.pipe(w.dir, "", "list")
+	})
 }
 
 func TestNoKeychain(t *testing.T) {

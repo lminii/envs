@@ -10,6 +10,7 @@ import (
 
 	"github.com/lminii/envs/internal/crypt"
 	"github.com/lminii/envs/internal/keycache"
+	"github.com/lminii/envs/internal/names"
 	"github.com/lminii/envs/internal/store"
 )
 
@@ -106,6 +107,13 @@ func (a *App) rotate(ctx context.Context, args []string) error {
 		encrypted := make([][]byte, len(files))
 		for i, rel := range files {
 			t := target{filepath.Base(filepath.Dir(rel)), strings.TrimSuffix(filepath.Base(rel), ".age")}
+			err := names.Project(t.project)
+			if err == nil {
+				err = names.Environment(t.environment)
+			}
+			if err != nil {
+				return nil, fmt.Errorf("cannot use the store file %q: %v. The store was changed outside envs. Remove the file with git in %s, then run \"envs rotate\" again", filepath.ToSlash(rel), err, se.store.Root)
+			}
 			data, err := crypt.ReadFile(filepath.Join(se.store.Root, rel))
 			if err != nil {
 				return nil, se.secretFileError(t, err)

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -303,6 +304,67 @@ func TestRotateStopsOnDamagedFile(t *testing.T) {
 	}
 	if got := a.values("myapp", "dev")["API_KEY"]; got != "dev-value" {
 		t.Error("the old key does not decrypt the other file")
+	}
+}
+
+func TestRotateStopsOnInvalidName(t *testing.T) {
+	cases := []struct {
+		name     string
+		rel      string
+		want     string
+		unixOnly bool
+	}{
+		{"project that looks like a flag", "-x/dev.age", `cannot use the store file "-x/dev.age": invalid project name "-x"`, false},
+		{"project in uppercase", "Other/dev.age", `cannot use the store file "Other/dev.age": invalid project name "Other"`, false},
+		{"hidden project folder", ".other/dev.age", `cannot use the store file ".other/dev.age": invalid project name ".other"`, false},
+		{"project with a blank", "a b/dev.age", `cannot use the store file "a b/dev.age": invalid project name "a b"`, false},
+		{"project with a right-to-left mark", "a\u202eb/dev.age", `cannot use the store file "a\u202eb/dev.age": invalid project name "a\u202eb"`, false},
+		{"empty environment", "myapp/.age", `cannot use the store file "myapp/.age": invalid environment name ""`, false},
+		{"environment with two dots", "myapp/a..b.age", `cannot use the store file "myapp/a..b.age": invalid environment name "a..b"`, false},
+		{"environment in uppercase", "myapp/Prod.age", `cannot use the store file "myapp/Prod.age": invalid environment name "Prod"`, false},
+		{"project with an escape sequence", "a\x1b[31mb/dev.age", `cannot use the store file "a\x1b[31mb/dev.age": invalid project name "a\x1b[31mb"`, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if c.unixOnly && runtime.GOOS == "windows" {
+				t.Skip("Windows does not permit control characters in file names")
+			}
+			w := newWorld(t)
+			a, dir := w.a, w.dir
+			a.pipe(dir, "dev-value", "set", "API_KEY")
+
+			data, err := crypt.EncryptSecretFile(a.storeKey(), crypt.NewSecretFile("myapp", "dev"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			rawCommit(t, w.remote, c.rel, data)
+			head := git(t, w.remote, "rev-parse", "main")
+			oldKey := a.storeKey()
+
+			a.hidden = []string{passphrase}
+			r := a.fails(dir, "", c.want, "rotate")
+
+			if !strings.Contains(r.stderr, outsideEnvs) {
+				t.Errorf("stderr = %q, want it to contain %q", r.stderr, outsideEnvs)
+			}
+			if i := strings.IndexFunc(r.stderr, func(ch rune) bool {
+				return (ch < 0x20 && ch != '\n') || (ch >= 0x7f && ch <= 0x9f) || ch == '\u202e'
+			}); i >= 0 {
+				t.Errorf("stderr has a control character at byte %d: %q", i, r.stderr)
+			}
+			if git(t, w.remote, "rev-parse", "main") != head {
+				t.Error("the rotation pushed a commit")
+			}
+			if out := git(t, a.storeDir(), "status", "--porcelain"); out != "" {
+				t.Errorf("the clone is not clean: %q", out)
+			}
+			if a.storeKey() != oldKey {
+				t.Error("the keychain has a new key")
+			}
+			if got := a.values("myapp", "dev")["API_KEY"]; got != "dev-value" {
+				t.Error("the old key does not decrypt the file")
+			}
+		})
 	}
 }
 

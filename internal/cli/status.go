@@ -71,14 +71,14 @@ func (a *App) status(ctx context.Context, args []string) error {
 		case errors.Is(err, link.ErrNotFound):
 			line("Project", "none. Run \"envs init\" in the project folder")
 			if rule := store.IgnoreRule(ctx, a.Dir, link.FileName); rule != "" {
-				line("Link file", "ignored by git (%s). %s", rule, unignoreHint)
+				line("Link file", "ignored by git (%s). %s", printable(rule), unignoreHint)
 			}
 			return nil
 		case err != nil:
 			return err
 		}
 		project = found
-		line("Project", "%s (from %s)", project, filepath.Join(folder, link.FileName))
+		line("Project", "%s (from %s)", project, printable(filepath.Join(folder, link.FileName)))
 		a.statusFolder(ctx, line, folder, project)
 	}
 	if !cached || current != keyHash {
@@ -135,7 +135,7 @@ func (a *App) statusFolder(ctx context.Context, line func(string, string, ...any
 		line("Link file", "committed")
 	default:
 		if rule := store.IgnoreRule(ctx, folder, link.FileName); rule != "" {
-			line("Link file", "ignored by git (%s). %s", rule, unignoreHint)
+			line("Link file", "ignored by git (%s). %s", printable(rule), unignoreHint)
 		} else {
 			line("Link file", "not committed. Commit %s so your other devices get it", link.FileName)
 		}

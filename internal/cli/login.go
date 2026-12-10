@@ -171,9 +171,9 @@ func (a *App) init(ctx context.Context, args []string) error {
 	if err := link.Trust(a.envsDir(), folder, project); err != nil {
 		return err
 	}
-	fmt.Fprintf(a.Stdout, "Linked %s to the project %q. Commit %s to the project repository.\n", folder, project, link.FileName)
+	fmt.Fprintf(a.Stdout, "Linked %s to the project %q. Commit %s to the project repository.\n", printable(folder), project, link.FileName)
 	if rule := store.IgnoreRule(ctx, a.Dir, link.FileName); rule != "" {
-		a.warn("git ignores %s because of the rule %s, so your other devices do not get it. %s", link.FileName, rule, unignoreHint)
+		a.warn("git ignores %s because of the rule %s, so your other devices do not get it. %s", link.FileName, printable(rule), unignoreHint)
 	}
 	return nil
 }

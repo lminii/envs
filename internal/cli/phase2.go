@@ -190,8 +190,9 @@ func (a *App) log(ctx context.Context, args []string) error {
 	return nil
 }
 
-// printable replaces control characters. A commit subject comes from the
-// remote, and a person with write access can put terminal escape sequences in it.
+// printable replaces control characters in text that envs does not control,
+// such as a commit subject, a gitignore rule, or a folder path. Such text can
+// hold terminal escape sequences.
 func printable(text string) string {
 	return strings.Map(func(r rune) rune {
 		if r < 0x20 || (r >= 0x7f && r < 0xa0) {

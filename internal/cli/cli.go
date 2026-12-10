@@ -215,7 +215,7 @@ func (a *App) resolve(opts options) (target, error) {
 	folder, project, err := link.Find(a.Dir)
 	if errors.Is(err, link.ErrNotFound) {
 		if rule := store.IgnoreRule(context.Background(), a.Dir, link.FileName); rule != "" {
-			return t, fmt.Errorf("no link file found, and git ignores %s here because of the rule %s. If you ran \"envs init\" on another device, the link file did not reach this one. %s Or run \"envs init\" here", link.FileName, rule, unignoreHint)
+			return t, fmt.Errorf("no link file found, and git ignores %s here because of the rule %s. If you ran \"envs init\" on another device, the link file did not reach this one. %s Or run \"envs init\" here", link.FileName, printable(rule), unignoreHint)
 		}
 		return t, errors.New("no link file found. Run \"envs init\" in the project folder or pass --project")
 	}
@@ -234,9 +234,9 @@ func (a *App) resolve(opts options) (target, error) {
 		return t, err
 	}
 	if !a.IsTerminal() {
-		return t, fmt.Errorf("the folder %s links to the project %q and is not a trusted folder, and stdin is not a terminal. Run an envs command in a terminal in that folder to confirm it, or pass --project %s", folder, project, project)
+		return t, fmt.Errorf("the folder %s links to the project %q and is not a trusted folder, and stdin is not a terminal. Run an envs command in a terminal in that folder to confirm it, or pass --project %s", printable(folder), project, project)
 	}
-	prompt := fmt.Sprintf("The folder %s is not a trusted folder.\nIts link file names the project %q.\nUse the secrets of this project in this folder?", folder, project)
+	prompt := fmt.Sprintf("The folder %s is not a trusted folder.\nIts link file names the project %q.\nUse the secrets of this project in this folder?", printable(folder), project)
 	if err := a.confirm(prompt); err != nil {
 		return t, err
 	}

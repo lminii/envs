@@ -16,6 +16,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
@@ -29,8 +31,12 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
@@ -47,6 +53,10 @@ jobs:
           done
           cd dist
           sha256sum envs-* > SHA256SUMS
+      - name: Attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/envs-*
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -57,6 +67,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Update the formula in lminii/homebrew-tap
         env:
           GH_TOKEN: ${{ github.token }}
@@ -68,7 +80,7 @@ jobs:
           fi
           version="${GITHUB_REF_NAME#v}"
           gh release download "$GITHUB_REF_NAME" -p SHA256SUMS
-          git clone --quiet "https://x-access-token:${TAP_TOKEN}@github.com/lminii/homebrew-tap.git" tap
+          git clone --quiet https://github.com/lminii/homebrew-tap.git tap
           mkdir -p tap/Formula
           scripts/homebrew-formula.sh "$version" SHA256SUMS > tap/Formula/envs.rb
           cd tap
@@ -77,4 +89,4 @@ jobs:
             exit 0
           fi
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit --quiet -m "envs $version"
-          git push --quiet origin HEAD
+          git -c credential.helper= -c 'credential.helper=!f() { echo username=x-access-token; echo "password=$TAP_TOKEN"; }; f' push --quiet origin HEAD

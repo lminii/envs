@@ -38,6 +38,15 @@ chmod +x envs-darwin-arm64
 mv envs-darwin-arm64 ~/.local/bin/envs
 ```
 
+Releases after v0.2.0 can also be checked with a logged-in [GitHub CLI](https://cli.github.com/). The first command checks that the file is an asset of the latest release. The second checks that the release workflow of this repository built it:
+
+```sh
+gh release verify-asset envs-darwin-arm64 --repo lminii/envs
+gh attestation verify envs-darwin-arm64 --repo lminii/envs --signer-workflow lminii/envs/.github/workflows/release.yml
+```
+
+For another release, put its tag before the file name, as in `gh release verify-asset v0.3.0 envs-darwin-arm64 --repo lminii/envs`. `gh release verify v0.3.0 --repo lminii/envs` lists the assets of a release with their digests.
+
 On macOS, a binary downloaded with a browser is quarantined. Clear it with `xattr -d com.apple.quarantine ~/.local/bin/envs`.
 
 Or build from source with Go:
@@ -191,10 +200,12 @@ git push origin v0.3.0
 The tag starts [`.github/workflows/release.yml`](.github/workflows/release.yml), which runs three jobs in order:
 
 1. **test**: `gofmt`, `go vet`, `go test -race`, and `govulncheck` on Linux and macOS.
-2. **release**: builds the 6 binaries with `CGO_ENABLED=0`, writes `SHA256SUMS`, and creates the GitHub release with generated notes.
+2. **release**: builds the 6 binaries with `CGO_ENABLED=0`, writes `SHA256SUMS`, signs a build provenance attestation for the binaries, and creates the GitHub release with generated notes.
 3. **homebrew**: runs [`scripts/homebrew-formula.sh`](scripts/homebrew-formula.sh) with the new checksums and pushes `Formula/envs.rb` to [lminii/homebrew-tap](https://github.com/lminii/homebrew-tap).
 
 Watch it with `gh run watch`. When it finishes, `brew upgrade envs` installs the new version.
+
+Releases are immutable. After the release job publishes a release, its assets and its tag can't change, and GitHub signs a release attestation. To fix a broken release, tag a new version.
 
 The homebrew job needs the `HOMEBREW_TAP_TOKEN` secret on this repo: a fine-grained token with Contents read and write on `lminii/homebrew-tap` only. Without it, the job skips with a warning and the release itself still succeeds. When the token expires, create a new one with the same scope and run `gh secret set HOMEBREW_TAP_TOKEN -R lminii/envs`.
 

@@ -117,6 +117,11 @@ For `envs run`, put the flags before the command: `envs run --env prod -- bun ru
 
 ## How it works
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/stack-dark.png">
+  <img alt="Architecture of envs: on each device the envs CLI encrypts values with age, caches the store key in the OS keychain, syncs the encrypted store with a private repository through the system git, and injects the values into your command. GitHub Actions publishes attested release binaries and updates the Homebrew formula." src="docs/stack.png">
+</picture>
+
 ```
 ~/.envs/store/            clone of your private repository
 ├── key.age               store key, encrypted with your passphrase
